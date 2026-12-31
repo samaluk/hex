@@ -352,3 +352,49 @@ What the simulator proves and what only a physical iPhone can.
 - **No iOS CI:** Custom vocabulary is covered by unit tests only. No CI job
   compiles or tests the iOS targets, so these checks run only in a local
   `xcodebuild test`.
+
+### Kirinki Global experiment
+
+Debug build, Xcode 27.0, iOS 27.0 iPhone 14 Pro Max simulator. The app installed
+the pinned model via Labs. Short Spanish, English and mixed fixtures inserted
+exactly in a hosted field. The earlier short-only prototype reached 65.7 MiB
+over nine inserts. Its Apple Speech fallback rejected 16 and 48 kHz PCM with
+SFSpeechErrorDomain 3. Longer clips now run through Kirinki.
+
+Normalized word error rate (%) on synthetic turns from scripts/kirinki-fixtures.py.
+Each cell gives English / Spanish / alternating Spanish and English. Compare
+the bounded reader in the app test process with the stock SDK's CPU profiles
+on macOS (verbatim, automatic language) and Parakeet Ultra through the app's
+simulator transcriber. The latter is not eligible in a 77 MiB keyboard.
+
+| Seconds | Bounded Kirinki | SDK 5 s | SDK 15 s | Ultra |
+| --- | --- | --- | --- | --- |
+| 15 | 0 / 0 / 1.96 | 0 / 0 / 1.96 | 0 / 0 / 0 | 0 / 0 / 27.45 |
+| 30 | 0 / 0 / 1.09 | 0 / 0 / 3.26 | 0 / 0 / 0 | 1.14 / 0 / 3.26 |
+| 60 | 0 / 0 / 0.58 | 0 / 2.42 / 1.74 | 0 / 0.61 / 0 | 1.83 / 1.21 / 2.91 |
+| 120 | 0 / 0.30 / 1.16 | 0 / 2.12 / 1.74 | 0 / 0.30 / 4.94 | 1.52 / 0.91 / 2.91 |
+
+Case and punctuation are ignored, accents retained, and a small set of spoken
+numbers normalized to digits. The 120 s fixture repeats the 60 s script.
+Two synthetic voices and nested scripts are not a general accuracy benchmark.
+The separate mid-clause switch had 0/22 errors. The 28 s continuous English
+fixture had 2/104 edits (“bridge wait” became “bridgeway”). One Spanish
+“vuelo” became “abuelo”. The alternating turns sometimes inserted “In” at
+the first language change. A 60 ms pause detector and 1.5 s overlap both
+increased errors on some mixed fixtures. Window boundaries can still change
+punctuation. The app applies formatting only after the entire decode.
+
+The extension loaded the prepared model in 0.16 s with a warm cache. Using
+Dictate in a hosted field (dictation bar, English locale), four consecutive
+inserts matched the normalized simulator test outputs with earlier text intact.
+Mixed 60 s, Spanish 60 s, mixed 120 s and English 60 s took 14.28, 12.11,
+23.75 and 11.30 s respectively after stop. The process lifetime peak reached
+65.7 MiB, then 65.8 MiB after repeating the three exact short inserts. No WAV
+remained in the staging folder or extension temp directory. The fixtures replace
+capture only. A separate standalone macOS cold load reached 86.7 MiB, so a
+warm extension result is insufficient to establish first-use viability.
+
+The simulator returns zero available memory. Debug admission subtracts live
+process footprint from 77 MiB. This does not enforce jetsam. Test cold loads,
+real WebKit microphone startup, full keyboard, interruptions, warnings, repeated
+turns and installed Apple fallback on hardware before rollout.

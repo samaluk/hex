@@ -302,7 +302,11 @@ struct DictationSettingsPage: View {
                     }
                 }
 
-                if keyboardParakeet {
+                if keyboardParakeet && KeyboardSpeechModel.usesKirinki {
+                    Text("Keyboard override: Kirinki Global. Check status in Labs.")
+                        .font(.subheadline)
+                        .padding(12)
+                } else if keyboardParakeet {
                     KeyboardParakeetStatus(
                         download: KeyboardParakeetDownload.shared,
                         multilingual: speechModel == .multilingual,

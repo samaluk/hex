@@ -437,6 +437,7 @@ final class KeyboardLocalDictation {
             break
         }
         KeyboardParakeet.shared.handleMemoryWarning()
+        KeyboardKirinki.shared.release(memoryWarning: true)
         KeyboardCohereNano.shared.handleMemoryWarning()
         // Evict WebKit whenever microphone capture has already finished (including .transcribing!).
         guard !session.isHoldingAudioSession else { return }
@@ -527,6 +528,21 @@ final class KeyboardLocalDictation {
     /// `pressedAt` is the Hex key's touch-down (wall clock), where the start's timeline begins.
     /// A capture armed at touch-down becomes this dictation.
     func start(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval? = nil) {
+        #if DEBUG && targetEnvironment(simulator)
+        let fixture = SpeechModelStore.root.appendingPathComponent("keyboard-fixture.wav")
+        if #available(iOS 26, *), KeyboardSpeechModel.usesKirinki,
+           let audio = try? AVAudioFile(forReading: fixture) {
+            if case .armed = session { discard() }
+            guard !isActive else { return }
+            let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
+            let job = Job(id: UUID().uuidString, document: currentDocument(), preferences: preferences)
+            let recording = FileManager.default.temporaryDirectory.appendingPathComponent(job.id + ".wav")
+            do { try FileManager.default.moveItem(at: fixture, to: recording) }
+            catch { return fail("Couldn’t read the simulator fixture") }
+            transcribe(job: job, url: recording, seconds: Double(audio.length) / audio.processingFormat.sampleRate)
+            return
+        }
+        #endif
         if case .armed = session {
             keepArmed()
             return
@@ -1158,9 +1174,14 @@ final class KeyboardLocalDictation {
             setSession(.idle)
             return
         }
+        transcribe(job: job, url: file.url, seconds: seconds)
+    }
+
+    @available(iOS 26, *)
+    private func transcribe(job: Job, url: URL, seconds: Double) {
+        let jobID = job.id
         let transcribingStartedAt = Date().timeIntervalSince1970
         setSession(.transcribing(job: job, startedAt: transcribingStartedAt, task: nil))
-        let url = file.url
         job.recording = (url.lastPathComponent, seconds)
         if job.interrupted {
             job.stoppedAfter = seconds

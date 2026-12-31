@@ -1169,3 +1169,35 @@ setting. There is no “Only on speakers” control.
 The foreground-keyboard mechanism was demonstrated on a physical iPhone (iOS 27).
 CarPlay, spoken-audio players, Bluetooth routes and suspension during capture
 still need physical-device verification of this implementation.
+
+## Labs › Keyboard speech model (iOS 26+)
+
+The App Group key `labs.keyboardSpeechModel` defaults to `automatic` for missing
+or unknown values. `kirinki` overrides only in-keyboard inference. The host and
+warm sessions retain their existing choice. This takes priority over Labs’
+14-language model in the keyboard. Live Parakeet preview is disabled. The
+extension reads a completed shared folder and runs the CPU-only
+`keyboardResident5s` profile with automatic language and verbatim output.
+Hex still applies the configured dictation locale to its text processing.
+Five seconds is an inference window. Recording continues until the usual stop,
+interruption or keyboard dismissal. After stop, read up to 80,000 samples at
+a time from the existing mono 16 kHz file. Cut at a quiet interval of at least
+120 ms in the last two seconds, otherwise overlap by one second and use the
+SDK's script-aware stitcher. Detect language per window to allow a switch.
+Only reconcile overlapping cuts so deliberate repetitions across pauses survive.
+Format the complete transcript once. Boundaries can still add punctuation or
+lose or repeat words. There is no streaming decoder state between windows.
+
+The 90 s Parakeet limit does not apply here. Existing keyboard watchdogs still
+apply (6 s without capture data, 15 s interrupted, 120 s for transcription
+after stop), as do disk space and the PCM writer's RIFF size limit. The timeout
+can cancel very long jobs. Two-language mode, unsupported locales, missing
+assets, preparation, insufficient memory and failed predictions try installed
+Apple Speech on the whole file. No partial text is inserted on failure.
+The existing capture permission and memory gates still apply.
+
+The experimental admission checks require 40 MiB **free** to load and 28 MiB
+free before each prediction. Neither is a measured device guarantee. A memory warning
+releases the model and prevents reloading for the process lifetime. Interrupted
+work uses a separate ParakeetLoadGuard. Parakeet's 131 MiB total requirement
+is unchanged. A Debug simulator with no reported budget subtracts the measured footprint from 77 MiB for admission only.

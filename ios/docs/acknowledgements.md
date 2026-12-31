@@ -159,3 +159,8 @@ Polish's three entries show while the keyboard bundles `pl.hextm`
   Prywata, Włodzimierz Macewicz, Marcin Miłkowski; © 2007–2018 Zygmunt Saloni, Włodzimierz
   Gruszczyński, Marcin Woliński, Robert Wołosz, Danuta Skowrońska; © 2011–2018 Institute of
   Computer Science, Polish Academy of Sciences.
+
+- **Kirinki Global** (Labs, optional). The Swift SDK from Feanor Labs and
+  Kirinki Global, derived from Cohere Transcribe 2.0 Nano, are Apache-2.0.
+  The app includes Kirinki-LICENSE.txt and Kirinki-NOTICE.txt. The download
+  contains only Global. The separate English 110M weights are not included.

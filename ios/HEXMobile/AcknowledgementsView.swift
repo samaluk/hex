@@ -46,6 +46,15 @@ struct AcknowledgementsView: View {
     /// context autocorrect's typing model was trained on; keep in step with ios/README.md.
     static let entries: [Entry] = [
         Entry(
+            title: "Kirinki Global",
+            body: """
+            Kirinki Swift SDK and Kirinki Global © 2026 Feanor Labs, derived from Cohere Transcribe \
+            2.0 Nano © 2026 Cohere. Apache License 2.0 (apache.org/licenses/LICENSE-2.0). \
+            github.com/Feanor-Labs/kirinki and huggingface.co/FeanorLabs/Kirinki-Global. \
+            The app includes Kirinki-LICENSE.txt and Kirinki-NOTICE.txt.
+            """
+        ),
+        Entry(
             title: "Google Books Ngram data",
             body: """
             English, Spanish, German, French and Italian keyboard word and word-pair frequencies \
