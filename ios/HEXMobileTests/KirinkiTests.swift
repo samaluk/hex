@@ -1,3 +1,4 @@
+import AVFAudio
 import XCTest
 @testable import HEX
 
@@ -61,7 +62,9 @@ final class KirinkiTests: XCTestCase {
         try KirinkiInstaller.prepare(archive: root.appendingPathComponent("global.zip"), destination: destination)
         let model = try KirinkiRecognizer(directory: destination)
         for (name, words) in [("es", ["hola", "días"]), ("en", ["blue train", "tomorrow"]), ("mixed", ["hola", "train"])] {
-            let text = try await model.recognize(root.appendingPathComponent(name + ".wav"))
+            let url = root.appendingPathComponent(name + ".wav")
+            let text = try await model.recognize(url)
+            try await compareStream(model, url: url, expected: text)
             for word in words { XCTAssertTrue(text.lowercased().contains(word), "Missing fixture word in " + name) }
         }
         guard let corpus = ProcessInfo.processInfo.environment["HEX_KIRINKI_TURNS"] else { return }
@@ -72,10 +75,36 @@ final class KirinkiTests: XCTestCase {
             let url = turns.appendingPathComponent(name + ".wav")
             let start = Date()
             let text = try await model.recognize(url)
-            XCTAssertFalse(text.isEmpty)
+            let seconds = Date().timeIntervalSince(start)
+            XCTAssertEqual(text.isEmpty, references[name]?.isEmpty, name)
+            try await compareStream(model, url: url, expected: text)
             // Only opt-in generated test files, never microphone input.
             try text.write(to: turns.appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
-            print("Kirinki fixture", name, Date().timeIntervalSince(start))
+            print("Kirinki fixture", name, seconds)
         }
+    }
+
+    /// Repacketize the generated 16 kHz clips as the keyboard receives them. The
+    /// writer can outpace inference, so this also exercises a backlog at Stop.
+    private func compareStream(_ model: KirinkiRecognizer, url: URL, expected: String) async throws {
+        let input = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+        let block = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 1024))
+        let samples = try XCTUnwrap(block.int16ChannelData?[0])
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let file = try KeyboardPCMFile(url: output, inputSampleRate: input.processingFormat.sampleRate)
+        let progress = KirinkiWindows.Progress()
+        defer { progress.cancel() }
+        let stream = Task {
+            try await model.recognize(output, progress: progress, before: {}, after: {}, preview: { _ in })
+        }
+        while input.framePosition < input.length {
+            try input.read(into: block)
+            guard block.frameLength > 0 else { throw KirinkiWindows.Failure.invalidRecording }
+            file.append(Data(bytes: samples, count: Int(block.frameLength) * 2)) { progress.wrote($0) }
+        }
+        progress.finish(try file.finish())
+        let streamed = try await stream.value
+        XCTAssertEqual(streamed, expected, url.lastPathComponent)
     }
 }

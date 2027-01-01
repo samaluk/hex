@@ -612,12 +612,13 @@ nonisolated final class KeyboardPCMFile: @unchecked Sendable {
         }
     }
 
-    func append(_ data: Data) {
+    func append(_ data: Data, didWrite: (@Sendable (Int64) -> Void)? = nil) {
         guard !data.isEmpty else { return }
         Self.writerQueue.async { [self] in
             guard !isClosed, failure == nil, fd >= 0 else { return }
             do {
                 try resampler.append(pcm16: data) { try self.writeSamplesLocked($0) }
+                didWrite?(frames)
             } catch {
                 self.failure = error
             }

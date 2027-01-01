@@ -48,7 +48,24 @@ def render(path, voice, line, rate):
         return pcm[:end+800].tobytes()
 
 
-def generate(root):
+def add_edges(root, refs):
+    # Keep the duration and words, but stop within 50 ms of the last speech
+    # sample. A slow final prediction must not be hidden by trailing silence.
+    for name in ('mixed60', 'mixed120', 'en60', 'es60'):
+        with wave.open(str(root / (name + '.wav'))) as src:
+            samples = array.array('h', src.readframes(src.getnframes()))
+        end = next(i for i in range(len(samples) - 1, 0, -1) if abs(samples[i]) > 60) + 800
+        with wave.open(str(root / ('edge' + name + '.wav')), 'wb') as dst:
+            dst.setparams((1, 2, 16000, 0, 'NONE', ''))
+            dst.writeframes((samples[end:] + samples[:end]).tobytes())
+        refs['edge' + name] = refs[name]
+    with wave.open(str(root / 'quiet.wav'), 'wb') as dst:
+        dst.setparams((1, 2, 16000, 0, 'NONE', ''))
+        dst.writeframes(bytes(8 * 16000 * 2))
+    refs['quiet'] = ''
+
+
+def generate(root, edges=False):
     root.mkdir(parents=True, exist_ok=True)
     refs = {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -84,6 +101,8 @@ def generate(root):
                         dst.writeframes(pcm + b'\0\0' * (pause + (i < remainder)))
                 refs[name] = ' '.join(line for line, _ in parts)
                 print(name, gap / 16000)
+    if edges:
+        add_edges(root, refs)
     (root / 'references.json').write_text(json.dumps(refs, ensure_ascii=False, indent=2))
 
 
@@ -92,19 +111,39 @@ def words(text):
     return [digits.get(word, word) for word in re.findall(r'\w+', text.lower())]
 
 
+def edits(expected, actual):
+    row = list(range(len(actual) + 1))
+    for i, word in enumerate(expected, 1):
+        current = [i]
+        for j, found in enumerate(actual, 1):
+            current.append(min(current[-1] + 1, row[j] + 1, row[j-1] + (word != found)))
+        row = current
+    return row[-1]
+
+
 def score(root):
     refs = json.loads((root / 'references.json').read_text())
+    names = {'maria', 'maría', 'daniel', 'victoria', 'madrid'}
     for name, reference in refs.items():
-        expected = words(reference)
-        actual = words((root / (name + '.txt')).read_text())
-        row = list(range(len(actual) + 1))
-        for i, word in enumerate(expected, 1):
-            current = [i]
-            for j, found in enumerate(actual, 1):
-                current.append(min(current[-1] + 1, row[j] + 1, row[j-1] + (word != found)))
-            row = current
-        print(f'{name}: {row[-1]}/{len(expected)} edits ({100*row[-1]/len(expected):.2f}% WER)')
+        text = (root / (name + '.txt')).read_text()
+        expected, actual = words(reference), words(text)
+        count = edits(expected, actual)
+        if not expected:
+            print(f'{name}: {count} inserted words')
+            continue
+        print(f'{name}: {count}/{len(expected)} edits ({100*count/len(expected):.2f}% WER)', end='')
+        for label, a, b in [
+            ('punctuation', re.findall(r'[.,!?¿¡]', reference), re.findall(r'[.,!?¿¡]', text)),
+            ('names', list(filter(names.__contains__, expected)), list(filter(names.__contains__, actual))),
+            ('numbers', list(filter(str.isdigit, expected)), list(filter(str.isdigit, actual))),
+        ]:
+            print(f' {label}={edits(a, b)}/{len(a)}', end='')
+        print()
 
 
 if __name__ == '__main__':
-    (score if '--score' in sys.argv else generate)(pathlib.Path(sys.argv[1]))
+    root = pathlib.Path(sys.argv[1])
+    if '--score' in sys.argv:
+        score(root)
+    else:
+        generate(root, edges='--edges' in sys.argv)

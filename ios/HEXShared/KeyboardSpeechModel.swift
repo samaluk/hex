@@ -57,4 +57,13 @@ actor KirinkiRecognizer {
     func recognize(_ url: URL, check: @Sendable () throws -> Void = {}) throws -> String {
         try KirinkiWindows.transcribe(url, model: model, check: check)
     }
+
+    func recognize(_ url: URL, progress: KirinkiWindows.Progress,
+                   before: @Sendable () throws -> Void,
+                   after: @Sendable () -> Void,
+                   preview: @MainActor @Sendable (String) -> Void) async throws -> String {
+        try await KirinkiWindows.stream(url, progress: progress, before: before, after: after, preview: preview) {
+            try model.transcribe(samples: $0, language: nil, mode: .verbatim).text
+        }
+    }
 }

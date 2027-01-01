@@ -2,14 +2,13 @@ import AVFAudio
 import Foundation
 import Kirinki
 
-/// Read the keyboard's finalized mono PCM file in bounded windows. Only the
-/// transcript grows with the turn. Never return a partial result after a failure.
+/// The same cuts and reconciliation during capture and when replaying a finished file.
 nonisolated enum KirinkiWindows {
     static let rate = 16_000
     static let window = 5 * rate
 
     enum Failure: Error {
-        case invalidRecording, emptyWindow, lowMemory
+        case invalidRecording, emptyWindow, lowMemory, unavailable
     }
 
     struct Cut: Equatable {
@@ -51,34 +50,50 @@ nonisolated enum KirinkiWindows {
         return String(text.dropLast()) + suffix
     }
 
-    static func transcribe(_ url: URL, model: KirinkiGlobalTranscriber,
-                           check: () throws -> Void) throws -> String {
-        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
-        let format = file.processingFormat
-        guard format.sampleRate == Double(rate), format.channelCount == 1,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(window)),
-              let channel = buffer.floatChannelData?[0] else { throw Failure.invalidRecording }
+    /// The writer publishes the number of committed frames, never PCM. If recognition
+    /// stalls, only the newest count matters. The existing temporary WAV is the backlog.
+    final class Progress: Sendable {
+        struct Update: Sendable {
+            let frames: Int64
+            let final: Bool
+        }
 
-        var text = ""
-        var overlap = false
-        var position: AVAudioFramePosition = 0
-        let length = file.length
-        while position < length {
-            try Task.checkCancellation()
-            try autoreleasepool {
-                let count = min(window, Int(length - position))
-                file.framePosition = position
-                try file.read(into: buffer, frameCount: AVAudioFrameCount(count))
-                guard buffer.frameLength == count else { throw Failure.invalidRecording }
-                var samples = Array(UnsafeBufferPointer(start: channel, count: count))
-                let split = cut(samples, final: position + Int64(count) == length)
-                samples.removeLast(count - split.end)
-                position += Int64(split.advance)
-                defer { overlap = split.advance < split.end }
-                guard !CohereNanoFrontend.isSilent(samples[...]) else { return }
-                try check()
-                let next = try model.transcribe(samples: samples, language: nil, mode: .verbatim)
-                    .text.trimmingCharacters(in: .whitespacesAndNewlines)
+        private let channel = AsyncStream<Update>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        var updates: AsyncStream<Update> { channel.stream }
+
+        func wrote(_ frames: Int64) {
+            guard frames > window else { return }
+            channel.continuation.yield(Update(frames: frames, final: false))
+        }
+
+        func finish(_ frames: Int64) {
+            channel.continuation.yield(Update(frames: frames, final: true))
+            channel.continuation.finish()
+        }
+
+        func cancel() { channel.continuation.finish() }
+    }
+
+    struct Cursor {
+        private(set) var position: Int64 = 0
+        private(set) var text = ""
+        private var overlap = false
+
+        // Wait for one frame past the window. An exact five-second last window must
+        // use the final cut even if the writer has not flushed the WAV header yet.
+        func count(through frames: Int64, final: Bool) -> Int {
+            let available = frames - position
+            guard available > 0, final || available > window else { return 0 }
+            return min(window, Int(available))
+        }
+
+        mutating func consume(_ samples: [Float], final: Bool,
+                              decode: ([Float]) throws -> String) throws {
+            let split = cut(samples, final: final)
+            let chunk = samples.prefix(split.end)
+            if !CohereNanoFrontend.isSilent(chunk) {
+                let next = try decode(chunk.count == samples.count ? samples : Array(chunk))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 try Task.checkCancellation()
                 guard !next.isEmpty else { throw Failure.emptyWindow }
                 if overlap {
@@ -88,7 +103,96 @@ nonisolated enum KirinkiWindows {
                     text += next
                 }
             }
+            position += Int64(split.advance)
+            overlap = split.advance < split.end
         }
-        return text
+    }
+
+    /// Only for KeyboardPCMFile. Its fixed header is patched at close, so a normal
+    /// AVAudioFile reader would see zero frames while the capture is in progress.
+    static func readPCM(_ file: FileHandle, at position: Int64, count: Int) throws -> [Float] {
+        try file.seek(toOffset: UInt64(KeyboardPCMFile.wavHeaderBytes) + UInt64(position) * 2)
+        guard let data = try file.read(upToCount: count * 2), data.count == count * 2 else {
+            throw Failure.invalidRecording
+        }
+        return data.withUnsafeBytes { bytes in
+            bytes.bindMemory(to: Int16.self).map { Float(Int16(littleEndian: $0)) / 32768 }
+        }
+    }
+
+    /// File reads and decoding stay on the recognizer's actor. An admission failure
+    /// during capture leaves the cursor in place. Try again a second of audio later,
+    /// or immediately at Stop, when the recording UI and audio session can let go.
+    static func stream(
+        _ url: URL, progress: Progress,
+        isolation: isolated (any Actor)? = #isolation,
+        before: () throws -> Void, after: () -> Void,
+        preview: @MainActor @Sendable (String) -> Void,
+        decode: ([Float]) throws -> String
+    ) async throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var cursor = Cursor()
+        var retryAt: Int64 = 0
+        for await update in progress.updates {
+            guard update.final || update.frames >= retryAt else { continue }
+            while true {
+                try Task.checkCancellation()
+                let count = cursor.count(through: update.frames, final: update.final)
+                guard count > 0 else { break }
+                let final = update.final && cursor.position + Int64(count) == update.frames
+                var predicting = false
+                do {
+                    defer { if predicting { after() } }
+                    try autoreleasepool {
+                        let samples = try readPCM(file, at: cursor.position, count: count)
+                        try cursor.consume(samples, final: final) { chunk in
+                            try before()
+                            predicting = true
+                            return try decode(chunk)
+                        }
+                    }
+                } catch Failure.lowMemory where !update.final && !predicting {
+                    retryAt = update.frames + Int64(rate)
+                    break
+                }
+                if !update.final, predicting { await preview(cursor.text) }
+            }
+            if update.final {
+                try Task.checkCancellation()
+                guard cursor.position == update.frames else { throw Failure.invalidRecording }
+                return cursor.text
+            }
+        }
+        // An abandoned writer must never turn its prefix into a result.
+        throw CancellationError()
+    }
+
+    static func transcribe(_ url: URL, model: KirinkiGlobalTranscriber,
+                           check: () throws -> Void) throws -> String {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let format = file.processingFormat
+        guard format.sampleRate == Double(rate), format.channelCount == 1,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(window)),
+              let channel = buffer.floatChannelData?[0] else { throw Failure.invalidRecording }
+
+        var cursor = Cursor()
+        let length = file.length
+        while cursor.position < length {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let count = cursor.count(through: length, final: true)
+                file.framePosition = cursor.position
+                try file.read(into: buffer, frameCount: AVAudioFrameCount(count))
+                guard buffer.frameLength == count else { throw Failure.invalidRecording }
+                let samples = Array(UnsafeBufferPointer(start: channel, count: count))
+                let final = cursor.position + Int64(count) == length
+                try cursor.consume(samples, final: final) { chunk in
+                    try check()
+                    return try model.transcribe(samples: chunk, language: nil, mode: .verbatim).text
+                }
+            }
+        }
+        return cursor.text
     }
 }
