@@ -75,7 +75,7 @@ struct KirinkiModelRow: View {
                 .onChange(of: model) { status = "" }
             }
             if model == .kirinki {
-                Text("Keyboard only. Detects 12 languages including Spanish and English. Processes long recordings in sections after you stop. Falls back to installed Apple Speech when unavailable.")
+                Text("Keyboard only. Detects 12 languages including Spanish and English. Processes long recordings in sections as you speak. If unavailable, tries installed Apple Speech for the whole recording.")
                 if !KeyboardParakeetSettings().isEnabled {
                     Text("Turn on Speech model in keyboard in Dictation.")
                 } else if KeyboardSpeechModel.language == nil {

@@ -28,6 +28,20 @@ final class KirinkiTests: XCTestCase {
         XCTAssertFalse(KirinkiStore.permits(available: 39 << 20, loaded: false))
         XCTAssertTrue(KirinkiStore.permits(available: 28 << 20, loaded: true))
         XCTAssertTrue(KirinkiStore.permits(available: 40 << 20, loaded: false))
+        XCTAssertTrue(KirinkiStore.permitsWindow(footprint: 42 << 20, available: 35 << 20))
+        XCTAssertFalse(KirinkiStore.permitsWindow(footprint: 43 << 20, available: 34 << 20))
+        XCTAssertFalse(KirinkiStore.permitsWindow(footprint: 12 << 20, available: 27 << 20))
+    }
+
+    func testWindowAdmissionDefersTheObservedWarning() {
+        let mib = 1 << 20
+        let limit = 77 * mib
+        let beforeWarning = 447 * mib / 10
+        XCTAssertTrue(KirinkiStore.permits(available: limit - beforeWarning, loaded: true))
+        XCTAssertFalse(KirinkiStore.permitsWindow(footprint: beforeWarning, available: limit - beforeWarning))
+        let minimum = limit / 5 + 19 * mib
+        XCTAssertTrue(KirinkiStore.permitsWindow(footprint: limit - minimum, available: minimum))
+        XCTAssertFalse(KirinkiStore.permitsWindow(footprint: limit - minimum + 1, available: minimum - 1))
     }
 
     func testOverlapKeepsRealStopsAndRepetitions() {

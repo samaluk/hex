@@ -593,10 +593,12 @@ nonisolated final class FootprintPeak: @unchecked Sendable {
 /// recognition exactly as before (`KeyboardSpeech`). Returns the engine's name with the text.
 @available(iOS 26.0, *)
 enum KeyboardTranscription {
-    static func transcribe(_ url: URL, hints: [String], audioSeconds: Double) async throws -> (String, SpeechLanguage, String) {
+    static func transcribe(
+        _ url: URL, hints: [String], audioSeconds: Double, turn: KeyboardKirinki.Turn? = nil
+    ) async throws -> (String, SpeechLanguage, String) {
         let kirinki = KeyboardSpeechModel.usesKirinki
         if kirinki {
-            if let result = await KeyboardKirinki.shared.transcribe(url, seconds: audioSeconds) {
+            if let result = try await KeyboardKirinki.shared.transcribe(url, seconds: audioSeconds, turn: turn) {
                 noteLanguage(result.language)
                 return (result.text, result.language, result.engine)
             }

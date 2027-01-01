@@ -39,10 +39,17 @@ nonisolated enum KirinkiStore {
             }
     }
 
-    // Debug simulator: +23 MiB sampled load, up to +19 MiB through prediction.
-    // Reserve additional headroom. These estimates need cold physical-device trials.
+    // Keep these absolute reserves even when iOS doesn't report a useful limit.
     static func permits(available: Int, loaded: Bool) -> Bool {
         available >= (loaded ? 28 : 40) * 1_048_576
+    }
+
+    /// On a physical 77 MiB keyboard we saw warnings at 61.7 MiB and a window
+    /// could transiently add 18.6 MiB. Leave one fifth of the reported limit
+    /// free after a 19 MiB rise. This is a precaution, not an iOS guarantee.
+    static func permitsWindow(footprint: Int, available: Int) -> Bool {
+        permits(available: available, loaded: true)
+            && available >= (footprint + available) / 5 + (19 << 20)
     }
 }
 
