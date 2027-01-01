@@ -75,14 +75,23 @@ with wave.open(root+'/es.wav') as es, wave.open(root+'/en.wav') as en, wave.open
     out.writeframes(es.readframes(24000) + en.readframes(52000))
 PY
 xcodegen generate
-python3 scripts/kirinki-fixtures.py "$F/turns"
+python3 scripts/kirinki-fixtures.py "$F/turns" --edges
 TEST_RUNNER_HEX_KIRINKI_FIXTURES="$F" TEST_RUNNER_HEX_KIRINKI_TURNS="$F/turns" xcodebuild test -project HEXMobile.xcodeproj -scheme HEXMobile \
   -destination "id=$SIM_UDID" -parallel-testing-enabled NO \
-  -only-testing:HEXMobileTests/KirinkiTests -only-testing:HEXMobileTests/DictationSSOTTests \
+  -only-testing:HEXMobileTests/KirinkiTests -only-testing:HEXMobileTests/KirinkiStreamTests \
+  -only-testing:HEXMobileTests/DictationSSOTTests \
   -only-testing:HEXMobileTests/KeyboardParakeetKillGuardTests -only-testing:HEXMobileTests/KeyboardBridgeTests \
   -only-testing:HEXMobileTests/CohereNanoTranscriptTests
 python3 scripts/kirinki-fixtures.py "$F/turns" --score
 ```
+
+The fixture test compares the completed-file transcript with the same samples
+written in 1,024-frame packets while the recognizer runs. `--edges` also moves
+trailing silence to the front on four long clips so Stop is close to speech,
+and adds eight seconds of silence. Scoring reports word edits and separate
+edit counts on the sequences of punctuation marks, names and numbers. The
+stream tests need no model. They cover coalesced writes, 16 and 48 kHz input,
+exact window boundaries, deferral, silence, abandonment and read failures.
 
 Enable Hex Keyboard and Full Access on the test simulator. Launch Hex with
 `--snap-state settings-experiments`, select Kirinki Global and tap Download.
@@ -98,6 +107,18 @@ cp "$F/es.wav" "$clip"  # then en.wav and mixed.wav, one per tap
 tail "$G/keyboard-capture-probe.log"
 ```
 
-The fixture replaces capture only. It exercises the extension's normal final
-transcription, postprocessing, delivery and deletion. It cannot validate WebKit
-microphone startup, live preview, device memory pressure or a cold device cache.
+This simulator shortcut bypasses capture and uses completed-file replay.
+It exercises the extension's final transcription, postprocessing, delivery and
+deletion. It cannot validate WebKit startup, preview, device memory pressure or
+a cold device cache. A tighter guard may reject a simulator with too little
+headroom even when a device can run the same recording.
+
+On hardware, use an isolated development app and App Group. Enable the keyboard
+with Full Access, select Kirinki in Labs, install the model and use a disposable
+field. Try a fresh process and a warm process with preview enabled. Alternate
+short Spanish and English sentences with one- and two-minute mixed turns, then
+repeat beyond ten turns. Check one insertion per stop, persistence of previous
+text, cancellation, and the next turn after a warning. Record actual available
+memory, the process footprint and its lifetime peak separately. The simulator
+fixture hook is absent on device. See the [device run](verification.md#kirinki-global-experiment)
+for the instrumentation and limitations of the reported results.

@@ -355,6 +355,69 @@ What the simulator proves and what only a physical iPhone can.
 
 ### Kirinki Global experiment
 
+#### Physical keyboard
+
+An iPhone 14 Pro Max on iOS 27.2.1 reported a 77 MiB process budget
+(20.1 MiB footprint and 56.9 MiB available at first admission). The keyboard
+used Kirinki Global on CPU. The 135 MB archive size measures the download.
+Footprint here is the memory charged to the extension process. It excludes
+other processes. The kernel lifetime high-water mark can exceed a sampled peak.
+
+An isolated development build opened the WebKit microphone in a real keyboard
+and discarded microphone samples. A local test driver invoked the Dictate
+and Stop actions in a hosted text field. It substituted generated speech at
+the PCM bridge at capture speed, then checked the inserted text after a unique
+prefix. Stop latency measures the interval to the field change. This measures
+the capture lifecycle and keyboard inference without measuring acoustic
+recognition, human taps or transcription of a person's voice. The private
+driver and generated audio are outside the app and extension sources.
+
+| Run | Load time | Sampled load peak | After load |
+| --- | ---: | ---: | ---: |
+| First observed load, Debug | 3.26 s | 54.0 MiB | 27.7 MiB |
+| Warm cache, Release | 0.10 s | 30.4 MiB | 21.5 MiB |
+
+The first load reached a lifetime high of 57.5 MiB before the first decode.
+Caches were not forcibly cleared. The runs use different build configurations.
+In the instrumented Release build, full keyboard and preview enabled, the
+first ten turns completed in one process with no fallback. The first audio
+callbacks measured 37.1–44.7 MiB and the transitions back to idle measured
+36.3–43.9 MiB. The lifetime peak through 91 predictions was 60.8 MiB.
+Stop to insertion took 0.13–0.35 s (median 0.24 s). Long clips included
+trailing quiet. In order, the inserts were as follows.
+
+| Fixture | Word edits | Stop to insert |
+| --- | ---: | ---: |
+| Mixed 60 s | 1/172 | 182 ms |
+| Mixed 120 s | 4/344 | 200 ms |
+| Spanish, English, mixed shorts | All exact | 303, 272, 306 ms |
+| Mid-clause switch | 0/22 | 272 ms |
+| Continuous English | 2/104 | 350 ms |
+| Mixed 60 s, repeat | 1/172 | 205 ms |
+| English 60 s | 0/164 | 162 ms |
+| Spanish 60 s | 0/165 | 135 ms |
+
+Across those turns the sequences of 28 tracked names and 21 numbers matched.
+Punctuation had 33 edits against 108 reference marks. This counts edits to
+the sequence of marks and does not assess their positions relative to words.
+
+**Turn 11 failed.** During another mixed 120 s recording, a prediction started
+at 44.7 MiB with 32.3 MiB available. iOS warned the extension and the process
+peak reached 62.5 MiB. Kirinki stopped. The installed-only Apple Speech retry
+could not transcribe the file. The field received no final text. This was a
+warning below the reported budget, with no observed process kill.
+
+The revised guard would defer that prediction, and constrained keyboards
+use a lighter waveform renderer. A subsequent Debug run with both changes
+injected the three short fixtures before the WebKit quantizer. All three crossed
+the bridge byte-for-byte, inserted exactly, and left no temporary keyboard
+WAV, pending result, live text or interrupted recording. The process peak
+through those three was 57.2 MiB. The long sequence and the expanded Apple
+module lookup still need a device retest. The data do not establish a safe
+jetsam threshold, reliable indefinite repetition or behavior on other phones.
+
+#### Synthetic accuracy and earlier simulator baseline
+
 Debug build, Xcode 27.0, iOS 27.0 iPhone 14 Pro Max simulator. The app installed
 the pinned model via Labs. Short Spanish, English and mixed fixtures inserted
 exactly in a hosted field. The earlier short-only prototype reached 65.7 MiB
@@ -384,8 +447,15 @@ the first language change. A 60 ms pause detector and 1.5 s overlap both
 increased errors on some mixed fixtures. Window boundaries can still change
 punctuation. The app applies formatting only after the entire decode.
 
-The extension loaded the prepared model in 0.16 s with a warm cache. Using
-Dictate in a hosted field (dictation bar, English locale), four consecutive
+On macOS, packetized streaming matched completed-file replay exactly on 22
+generated cases. These include three short clips, the 14 cases above, four
+clips ending close to speech and eight seconds of silence. Moving trailing
+silence to the start gave 0/172 and 3/344 mixed word edits at 60 and 120 s,
+0/164 English and 0/165 Spanish at 60 s. Silence produced no words.
+See [fixture generation and scoring](build-and-test.md#kirinki-global-keyboard-experiment).
+
+Before streaming, the simulator extension loaded the prepared model in 0.16 s
+with a warm cache. Using Dictate in a hosted field (dictation bar, English locale), four consecutive
 inserts matched the normalized simulator test outputs with earlier text intact.
 Mixed 60 s, Spanish 60 s, mixed 120 s and English 60 s took 14.28, 12.11,
 23.75 and 11.30 s respectively after stop. The process lifetime peak reached
@@ -395,6 +465,5 @@ capture only. A separate standalone macOS cold load reached 86.7 MiB, so a
 warm extension result is insufficient to establish first-use viability.
 
 The simulator returns zero available memory. Debug admission subtracts live
-process footprint from 77 MiB. This does not enforce jetsam. Test cold loads,
-real WebKit microphone startup, full keyboard, interruptions, warnings, repeated
-turns and installed Apple fallback on hardware before rollout.
+process footprint from 77 MiB. This does not enforce jetsam. The simulator
+and hardware measurements used different builds and capture paths.
