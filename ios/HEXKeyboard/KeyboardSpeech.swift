@@ -6,11 +6,13 @@ import Speech
 enum KeyboardSpeech {
     enum Failure: HexDescribedError, NoSpeechError {
         case noLocale
+        case notInstalled
         case empty
 
         var errorDescription: String? {
             switch self {
             case .noLocale: String(localized: "Apple's speech recognition can't dictate this language on this iPhone.")
+            case .notInstalled: String(localized: "No offline Apple Speech model installed for this language.")
             case .empty: String(localized: "No speech heard.")
             }
         }
@@ -40,10 +42,10 @@ enum KeyboardSpeech {
         let started = Date()
         let language: SpeechLanguage
         if installedOnly {
-            guard case .installed = await AssetInventory.status(forModules: [AppleSpeechModule(picked).module]) else {
-                throw Failure.noLocale
+            guard let installed = try await SpeechModelInstall.installedOnly(picked, steps: AppleSpeechAssets.steps) else {
+                throw Failure.notInstalled
             }
-            language = picked
+            language = installed
         } else {
             do {
                 // A keyboard reservation failure should not set the language aside for Hex.

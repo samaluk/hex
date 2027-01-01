@@ -44,6 +44,21 @@ final class KirinkiTests: XCTestCase {
         XCTAssertFalse(KirinkiStore.permitsWindow(footprint: limit - minimum + 1, available: minimum - 1))
     }
 
+    func testOfflineFallbackNeverDownloadsOrChecksConnectivity() async throws {
+        let primary = SpeechLanguage(locale: Locale(identifier: "en-US"), module: .speech)
+        for installed: SpeechModuleKind? in [.speech, .dictation, nil] {
+            let steps = SpeechModelInstall.Steps(
+                dictationEquivalent: { $0 },
+                status: { $0.module == installed ? .installed : .downloadable },
+                download: { _, _ in XCTFail("No downloads in the keyboard fallback") },
+                isOnline: { XCTFail("No connectivity check"); return false }
+            )
+            let choice = try await SpeechModelInstall.installedOnly(primary, steps: steps)
+            XCTAssertEqual(choice?.module, installed)
+            if let choice { XCTAssertEqual(choice.locale, primary.locale) }
+        }
+    }
+
     func testOverlapKeepsRealStopsAndRepetitions() {
         XCTAssertEqual(KirinkiWindows.reconcile("We finally found.", "finally found the bridge."),
                        "We finally found the bridge.")
