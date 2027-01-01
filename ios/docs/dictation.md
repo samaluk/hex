@@ -1169,3 +1169,52 @@ setting. There is no “Only on speakers” control.
 The foreground-keyboard mechanism was demonstrated on a physical iPhone (iOS 27).
 CarPlay, spoken-audio players, Bluetooth routes and suspension during capture
 still need physical-device verification of this implementation.
+
+## Labs › Keyboard speech model (iOS 26+)
+
+The App Group key `labs.keyboardSpeechModel` defaults to `automatic` for missing
+or unknown values. `kirinki` overrides only in-keyboard inference. The host and
+warm sessions retain their existing choice. Kirinki takes priority over Labs’
+14-language model in the keyboard. The extension reads the verified App Group
+model with one CPU-only `keyboardResident5s` recognizer. When live words are
+enabled, the same recognizer supplies provisional text as windows complete.
+
+Five seconds is the size of one prediction. Recording continues while the
+model works. After each write, `KeyboardPCMFile` publishes the number of
+committed mono 16 kHz frames. Only the latest count is queued. A slow decoder
+catches up from the existing temporary WAV. It reads at most 80,000 samples
+at a time, skipping the writer's fixed header until Stop flushes the
+resampler and publishes the final frame count. A separate cursor per turn
+keeps discarded or sent audio out of the next recording.
+
+Both streaming and file replay prefer a quiet interval of at least 120 ms
+in the last two seconds of a window. Otherwise they overlap by one second
+and reconcile that boundary with the SDK's stitcher. Repeated words across
+pauses survive. Language detection runs per window with verbatim output.
+There is no decoder state between windows. Switches within a phrase can
+still lose or repeat words and punctuation can change. Hex formats the
+complete result once using the configured dictation locale.
+
+The 90 s Parakeet limit does not apply here. Existing keyboard watchdogs still
+apply (6 s without capture data, 15 s interrupted, 120 s for transcription
+after stop), as do disk space and the PCM writer's RIFF size limit. The timeout
+can cancel very long jobs. Silence ends quietly. A failed prediction, a
+missing model, unsupported language settings (including two-language mode)
+or persistent memory pressure discards the Kirinki result. The keyboard
+tries the whole file with an installed Apple Speech module for that language,
+including its DictationTranscriber equivalent when available. The fallback
+never requests a download or opens Hex. If it cannot run, the keyboard
+reports an error. A cancelled job cannot deliver its prefix as the result.
+
+Admission requires 40 MiB free to load. Before each prediction the keyboard
+requires the greater of 28 MiB or 19 MiB plus one fifth of the reported
+process limit. On a 77 MiB keyboard that means 34.4 MiB free. This margin
+reflects [observed warnings](verification.md#kirinki-global-experiment).
+During capture a refusal leaves the cursor in place for another attempt
+after a second of audio or at Stop. A memory warning releases the model and
+prevents reloading for the process lifetime. The interrupted-load guard
+covers model work, excluding time spent waiting for audio. When the limit
+is unknown or below Parakeet's unchanged 131 MiB requirement, the Kirinki
+keyboard draws its dots at up to 24 fps without the Metal pipeline or glow.
+A Debug simulator with no reported budget subtracts the measured footprint
+from 77 MiB for admission only. Device builds use iOS's available memory.

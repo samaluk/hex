@@ -1263,6 +1263,7 @@ final class DotScopeHostView: UIView {
     private var requestedTuning: DotScopeTuning
     private var hasFittedInitialLayout = false
     private let dotBuffer: MTLBuffer?
+    private let keyboardCanvas: KeyboardScopeCanvas?
     private let proxy = DisplayLinkProxy()
     private var displayLink: CADisplayLink?
     private var lastTargetTimestamp: CFTimeInterval?
@@ -1279,27 +1280,15 @@ final class DotScopeHostView: UIView {
     }
 
     var isDark = true {
-        didSet {
-            if isDark != oldValue {
-                renderCurrentFrame()
-            }
-        }
+        didSet { if isDark != oldValue { renderCurrentFrame() } }
     }
 
     var drawPlate = true {
-        didSet {
-            if drawPlate != oldValue {
-                renderCurrentFrame()
-            }
-        }
+        didSet { if drawPlate != oldValue { renderCurrentFrame() } }
     }
 
     var look: DotScopeLook = .ios {
-        didSet {
-            if look != oldValue {
-                renderCurrentFrame()
-            }
-        }
+        didSet { if look != oldValue { renderCurrentFrame() } }
     }
 
     var reduceMotion = false
@@ -1322,7 +1311,8 @@ final class DotScopeHostView: UIView {
     init(tuning: DotScopeTuning, maximumDrawableCount: Int = 3) {
         self.requestedTuning = tuning
         self.simulation = DotScopeSimulation(tuning: tuning)
-        if let gpu = DotScopeMetalPipeline.shared {
+        keyboardCanvas = Self.runsInAppExtension ? KeyboardScopeCanvas(simulation: simulation) : nil
+        if keyboardCanvas == nil, let gpu = DotScopeMetalPipeline.shared {
             self.dotBuffer = gpu.device.makeBuffer(
                 length: DotScopeTuning.maxDots * MemoryLayout<SIMD2<UInt16>>.stride * 3,
                 options: .storageModeShared
@@ -1336,7 +1326,9 @@ final class DotScopeHostView: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = false
 
-        if let gpu = DotScopeMetalPipeline.shared {
+        if let keyboardCanvas {
+            addSubview(keyboardCanvas)
+        } else if let gpu = DotScopeMetalPipeline.shared {
             metalLayer.device = gpu.device
             metalLayer.pixelFormat = .bgra8Unorm
             metalLayer.isOpaque = false
@@ -1452,6 +1444,7 @@ final class DotScopeHostView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        keyboardCanvas?.frame = bounds
         let scale = max(1.0, traitCollection.displayScale)
         metalLayer.contentsScale = scale
         let pixelSize = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
@@ -1478,10 +1471,10 @@ final class DotScopeHostView: UIView {
     private func ensureDisplayLink() {
         guard displayLink == nil else { return }
         let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
-        if #available(iOS 15.0, *) {
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        if keyboardCanvas != nil {
+            link.preferredFramesPerSecond = 24
         } else {
-            link.preferredFramesPerSecond = 60
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         }
         link.isPaused = true
         link.add(to: .main, forMode: .common)
@@ -1626,6 +1619,10 @@ final class DotScopeHostView: UIView {
     }
 
     private func renderCurrentFrame(withTransaction: Bool = false) {
+        if let keyboardCanvas {
+            keyboardCanvas.render(isDark: isDark, look: look)
+            return
+        }
         guard bounds.width > 1, bounds.height > 1,
               let gpu = DotScopeMetalPipeline.shared,
               let dotBuffer else {

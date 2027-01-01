@@ -211,3 +211,11 @@ Send feedback (row)
   replace the key or address; `--feedback-drop-first-response` loses the first answer as a
   dropped connection would; `--feedback-broken-image` cuts the last picture in half.
 - No unit test covers it: none of `HEXMobileTests`' files is about the app's networking.
+
+### Labs › Keyboard speech model
+
+On iOS 26+, Default keeps Dictation’s current engine choices. Kirinki Global is a
+keyboard-only override. It requires Full Access and Speech model in keyboard.
+Selecting it does not initiate a transfer. Tap Download to allow the 135 MB transfer
+on the current connection. Return to Default to stop using the override. The
+installed files remain available for reuse. The status is the last keyboard report.

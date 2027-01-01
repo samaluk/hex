@@ -14,7 +14,7 @@ extension KeyboardViewController {
         guard shown, mayRunOptionalWork, hasFullAccess, TypingLMHardwareGate.isEligible(),
               FullKeyboardSettings().smartContextAutocorrect,
               !KeyboardParakeet.shared.isLoading,
-              !KeyboardCohereNano.shared.isLoading else { return }
+              !KeyboardSpeechModel.usesKirinki, !KeyboardCohereNano.shared.isLoading else { return }
         let model = KeyboardNeuralLM.shared
         model.setLog { KeyboardProbeLog.shared.write($0) }
         model.warmUp(memoryWarned: memoryWarned)

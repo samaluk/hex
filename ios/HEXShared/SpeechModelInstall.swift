@@ -139,6 +139,18 @@ nonisolated enum SpeechModelInstall {
     /// How long a download may sit at the same fraction before Hex stops waiting on it.
     static let stallLimit: Duration = .seconds(45)
 
+    /// For an offline fallback, try both Apple modules without reserving a locale,
+    /// requesting an asset, or changing which module the containing app prefers.
+    static func installedOnly(_ language: SpeechLanguage, steps: Steps) async throws -> SpeechLanguage? {
+        try await SpeechModelDeadline.run(.seconds(5)) {
+            if await steps.status(language) == .installed { return language }
+            guard language.module == .speech,
+                  let locale = await steps.dictationEquivalent(language.locale) else { return nil }
+            let other = SpeechLanguage(locale: locale, module: .dictation)
+            return await steps.status(other) == .installed ? other : nil
+        }
+    }
+
     /// Installs `language`'s model, or the same language's on `DictationTranscriber`, and
     /// returns the language it installed. Throws `SpeechModelUnavailable` when neither does.
     /// A failure sets a module or language aside only the second time in a row

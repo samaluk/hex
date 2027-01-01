@@ -93,7 +93,7 @@ final class KeyboardParakeet {
             KeyboardParakeetKillGuard.noteLaunch()
         }
         // Never load Parakeet alongside the Labs 14-language model inside the keyboard extension.
-        if KeyboardCohereNano.wantsTakeover() {
+        if KeyboardSpeechModel.usesKirinki || KeyboardCohereNano.wantsTakeover() {
             releaseForOtherModel()
             return
         }
@@ -323,7 +323,7 @@ final class KeyboardParakeet {
     /// from it too (Settings › Labs › Live words from the speech model): the model the keyboard
     /// would use is loaded, and the 14-language model isn't taking over.
     var readsLiveWords: Bool {
-        guard ParakeetLiveWordsSettings().isEnabled, !KeyboardCohereNano.wantsTakeover(),
+        guard !KeyboardSpeechModel.usesKirinki, ParakeetLiveWordsSettings().isEnabled, !KeyboardCohereNano.wantsTakeover(),
               let choice = Self.choice(), let loaded else { return false }
         return loaded.multilingual == choice.multilingual
     }
@@ -593,18 +593,27 @@ nonisolated final class FootprintPeak: @unchecked Sendable {
 /// recognition exactly as before (`KeyboardSpeech`). Returns the engine's name with the text.
 @available(iOS 26.0, *)
 enum KeyboardTranscription {
-    static func transcribe(_ url: URL, hints: [String], audioSeconds: Double) async throws -> (String, SpeechLanguage, String) {
-        if CohereNanoSettings().isEnabled,
+    static func transcribe(
+        _ url: URL, hints: [String], audioSeconds: Double, turn: KeyboardKirinki.Turn? = nil
+    ) async throws -> (String, SpeechLanguage, String) {
+        let kirinki = KeyboardSpeechModel.usesKirinki
+        if kirinki {
+            if let result = try await KeyboardKirinki.shared.transcribe(url, seconds: audioSeconds, turn: turn) {
+                noteLanguage(result.language)
+                return (result.text, result.language, result.engine)
+            }
+        } else if CohereNanoSettings().isEnabled,
            let cohere = await KeyboardCohereNano.shared.transcribe(url, audioSeconds: audioSeconds) {
             noteLanguage(cohere.language)
             return (cohere.text, cohere.language, cohere.engine)
         }
-        if let parakeet = await KeyboardParakeet.shared.transcribe(url, audioSeconds: audioSeconds) {
+        if !kirinki, let parakeet = await KeyboardParakeet.shared.transcribe(url, audioSeconds: audioSeconds) {
             noteLanguage(parakeet.language)
             return (parakeet.text, parakeet.language, parakeet.engine)
         }
         let started = Date()
-        let (text, language) = try await KeyboardSpeech.transcribe(url, hints: hints)
+        try Task.checkCancellation()
+        let (text, language) = try await KeyboardSpeech.transcribe(url, hints: hints, installedOnly: kirinki)
         if KeyboardParakeetSettings().isEnabled {
             KeyboardProbeLog.shared.write(String(
                 format: "parakeet: dictation engine=apple transcribe=%.2f s audio=%.1f s %@",

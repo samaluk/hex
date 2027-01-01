@@ -84,6 +84,7 @@ nonisolated enum KeyboardParakeetPlan: Equatable, Sendable {
         v2Downloaded: Bool = SpeechModelStore.isComplete(SpeechModelStore.parakeetV2),
         ultraDownloaded: Bool = SpeechModelStore.isComplete(SpeechModelStore.availableParakeetUltra)
     ) -> KeyboardParakeetPlan {
+        guard KeyboardSpeechModel.selected(in: defaults) == .automatic else { return .off }
         let parakeet = KeyboardParakeetSettings(defaults: defaults)
         let languages = LanguageSettings(defaults: defaults)
         let wanted = languages.wantedDictationLanguage(preferred: preferred)

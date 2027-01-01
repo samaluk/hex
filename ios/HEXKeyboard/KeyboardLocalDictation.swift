@@ -38,6 +38,16 @@ final class KeyboardLocalDictation {
     private struct AudioSink {
         var pcmFile: KeyboardPCMFile
         var live: KeyboardLiveDictation?
+        var kirinki: KeyboardKirinki.Turn?
+
+        mutating func startRecognition(preview: LiveDictationText?) {
+            if KeyboardSpeechModel.usesKirinki {
+                kirinki = KeyboardKirinki.shared.begin(pcmFile.url, preview: preview)
+            }
+            if kirinki == nil {
+                live = KeyboardLiveDictation.start(sampleRate: pcmFile.inputSampleRate, text: preview)
+            }
+        }
         /// Audio since a possible send (`holdForSend`), at most `KeyboardLiveTyping.sendConfirmation` of it.
         var sendHeld: [Data]?
 
@@ -45,8 +55,12 @@ final class KeyboardLocalDictation {
             if sendHeld != nil {
                 sendHeld?.append(data)
             } else {
-                pcmFile.append(data)
-                live?.append(data)
+                if let progress = kirinki?.progress {
+                    pcmFile.append(data) { progress.wrote($0) }
+                } else {
+                    pcmFile.append(data)
+                    live?.append(data)
+                }
             }
         }
 
@@ -57,6 +71,7 @@ final class KeyboardLocalDictation {
 
         mutating func discard() {
             stopLive()
+            kirinki?.cancel()
             pcmFile.cancel()
             try? FileManager.default.removeItem(at: pcmFile.url)
         }
@@ -437,6 +452,7 @@ final class KeyboardLocalDictation {
             break
         }
         KeyboardParakeet.shared.handleMemoryWarning()
+        KeyboardKirinki.shared.release(memoryWarning: true)
         KeyboardCohereNano.shared.handleMemoryWarning()
         // Evict WebKit whenever microphone capture has already finished (including .transcribing!).
         guard !session.isHoldingAudioSession else { return }
@@ -527,6 +543,21 @@ final class KeyboardLocalDictation {
     /// `pressedAt` is the Hex key's touch-down (wall clock), where the start's timeline begins.
     /// A capture armed at touch-down becomes this dictation.
     func start(in host: UIView, microphone: MicrophoneChoice, pressedAt: TimeInterval? = nil) {
+        #if DEBUG && targetEnvironment(simulator)
+        let fixture = SpeechModelStore.root.appendingPathComponent("keyboard-fixture.wav")
+        if #available(iOS 26, *), KeyboardSpeechModel.usesKirinki,
+           let audio = try? AVAudioFile(forReading: fixture) {
+            if case .armed = session { discard() }
+            guard !isActive else { return }
+            let preferences = DictationPipeline.Preferences.current(style: KeyboardBridge().style, corrections: corrections())
+            let job = Job(id: UUID().uuidString, document: currentDocument(), preferences: preferences)
+            let recording = FileManager.default.temporaryDirectory.appendingPathComponent(job.id + ".wav")
+            do { try FileManager.default.moveItem(at: fixture, to: recording) }
+            catch { return fail("Couldn’t read the simulator fixture") }
+            transcribe(job: job, url: recording, seconds: Double(audio.length) / audio.processingFormat.sampleRate)
+            return
+        }
+        #endif
         if case .armed = session {
             keepArmed()
             return
@@ -753,9 +784,10 @@ final class KeyboardLocalDictation {
                 do {
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent("keyboard-\(jobID).wav")
                     let pcmFile = try KeyboardPCMFile(url: url, inputSampleRate: sampleRate)
-                    let live = KeyboardLiveDictation.start(sampleRate: sampleRate, text: liveText)
+                    var sink = AudioSink(pcmFile: pcmFile)
+                    sink.startRecognition(preview: liveText)
                     state.resources = .awaitingFirstAudio(
-                        sink: AudioSink(pcmFile: pcmFile, live: live),
+                        sink: sink,
                         timeline: timeline
                     )
                 } catch {
@@ -926,6 +958,8 @@ final class KeyboardLocalDictation {
     /// length (`KeyboardParakeetBudget.longestAudio`). Every chunk the page sends lands in
     /// exactly one dictation's file, so none is lost or transcribed twice.
     private func startAfresh(sink: inout AudioSink, startedAt: TimeInterval) -> TimeInterval? {
+        sink.kirinki?.cancel()
+        sink.kirinki = nil
         let old = sink.pcmFile
         let frames = old.close()
         try? FileManager.default.removeItem(at: old.url)
@@ -940,7 +974,7 @@ final class KeyboardLocalDictation {
             fail(UserFacingError.Context.microphone.fallback, detail: "Could not create audio file: \(Self.describe(error))")
             return nil
         }
-        sink.live = KeyboardLiveDictation.start(sampleRate: old.inputSampleRate, text: liveText)
+        sink.startRecognition(preview: liveText)
         let restartedAt = Date().timeIntervalSince1970
         KeyboardProbeLog.shared.write("sent after \(String(format: "%.1f", restartedAt - startedAt)) s, frames=\(frames): a new dictation from the next chunk \(KeyboardProbeLog.memory())")
         return restartedAt
@@ -1158,9 +1192,15 @@ final class KeyboardLocalDictation {
             setSession(.idle)
             return
         }
+        sink.kirinki?.finish(frames: frames)
+        transcribe(job: job, url: file.url, seconds: seconds, turn: sink.kirinki)
+    }
+
+    @available(iOS 26, *)
+    private func transcribe(job: Job, url: URL, seconds: Double, turn: KeyboardKirinki.Turn? = nil) {
+        let jobID = job.id
         let transcribingStartedAt = Date().timeIntervalSince1970
         setSession(.transcribing(job: job, startedAt: transcribingStartedAt, task: nil))
-        let url = file.url
         job.recording = (url.lastPathComponent, seconds)
         if job.interrupted {
             job.stoppedAfter = seconds
@@ -1173,7 +1213,9 @@ final class KeyboardLocalDictation {
             defer { Self.transcribingJobs.remove(job.id) }
             let started = Date()
             do {
-                let (heard, language, engine) = try await KeyboardTranscription.transcribe(url, hints: hints, audioSeconds: seconds)
+                let (heard, language, engine) = try await KeyboardTranscription.transcribe(
+                    url, hints: hints, audioSeconds: seconds, turn: turn
+                )
                 // A recording left for the next keyboard stays until its text is held.
                 if !job.interrupted { try? FileManager.default.removeItem(at: url) }
                 let locale = language.identifier
@@ -1219,6 +1261,7 @@ final class KeyboardLocalDictation {
                     )
                     : nil
                 await self.showAndHoldFinalWords(text, job: job)
+                guard !Task.isCancelled, self.session.job === job else { return }
                 self.setSession(.finished(
                     job: job,
                     result: KeyboardResult(
@@ -1253,8 +1296,8 @@ final class KeyboardLocalDictation {
     }
 
     /// Labs › Show what goes in: the preview's words are provisional, and the text that goes in
-    /// comes from the whole recording read again once it stopped (the speech model, the style,
-    /// clean-up, punctuation and numbers), so it can read differently from them. While the
+    /// comes from final recognition and formatting of the entire recording (style, clean-up,
+    /// punctuation and numbers), so it can read differently from them. While the
     /// preview is up, its words become that text, which stays `holdMilliseconds` before it goes
     /// in, so the last words seen are the words inserted. Off, the text goes in at once.
     private func showAndHoldFinalWords(_ text: String, job: Job) async {

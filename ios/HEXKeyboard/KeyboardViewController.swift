@@ -212,6 +212,14 @@ final class KeyboardViewController: UIInputViewController {
             // Settings › Dictation › Speech model in keyboard: last, and it loads off the main thread.
             // After a memory warning it loads nothing, and says so.
             if let self, self.isShown, self.hasFullAccess {
+                if KeyboardSpeechModel.usesKirinki {
+                    KeyboardParakeet.shared.releaseForOtherModel()
+                    KeyboardCohereNano.shared.releaseIfUnused()
+                    KeyboardKirinki.shared.warmUp(memoryWarned: self.memoryWarned)
+                    return
+                }
+                KeyboardKirinki.shared.release()
+                guard !KeyboardKirinki.shared.working else { return }
                 if KeyboardCohereNano.wantsTakeover() {
                     KeyboardParakeet.shared.releaseForOtherModel()
                     KeyboardCohereNano.shared.warmUp(memoryWarned: self.memoryWarned)

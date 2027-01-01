@@ -6,11 +6,13 @@ import Speech
 enum KeyboardSpeech {
     enum Failure: HexDescribedError, NoSpeechError {
         case noLocale
+        case notInstalled
         case empty
 
         var errorDescription: String? {
             switch self {
             case .noLocale: String(localized: "Apple's speech recognition can't dictate this language on this iPhone.")
+            case .notInstalled: String(localized: "No offline Apple Speech model installed for this language.")
             case .empty: String(localized: "No speech heard.")
             }
         }
@@ -22,14 +24,14 @@ enum KeyboardSpeech {
     }
 
     /// The transcript and the language it was transcribed in.
-    static func transcribe(_ url: URL, hints: [String]) async throws -> (String, SpeechLanguage) {
+    static func transcribe(_ url: URL, hints: [String], installedOnly: Bool = false) async throws -> (String, SpeechLanguage) {
         let log = KeyboardProbeLog.shared
         // The same rule as the app's (Settings › Dictation language, else Automatic), so the
         // keyboard uses the assets Hex downloaded.
         let settings = LanguageSettings()
         guard let picked = await AppleSpeechLanguages.resolve(settings: settings) else {
             // Only Speech listing languages, none of them the iPhone's, means it lacks yours.
-            guard await AppleSpeechLanguages.listsNone() else { throw Failure.noLocale }
+            guard !installedOnly, await AppleSpeechLanguages.listsNone() else { throw Failure.noLocale }
             log.write("speech lists no languages in the keyboard: handing over to Hex")
             throw SpeechModelNeedsHex.handOff(settings.effectiveDictationLanguage ?? "en-US", settings: settings)
         }
@@ -39,12 +41,20 @@ enum KeyboardSpeech {
         // is Hex's to download: the Hex key opens Hex until it installs.
         let started = Date()
         let language: SpeechLanguage
-        do {
-            // The keyboard's failures set nothing aside for Hex (`setsAside`): they are often
-            // the keyboard's own reservation, not the language.
-            language = try await AppleSpeechAssets.install(picked, settings: settings, setsAside: false, log: { log.write($0) })
-        } catch {
-            throw SpeechModelNeedsHex.keyboardError(for: error, language: picked.identifier, settings: settings)
+        if installedOnly {
+            guard let installed = try await SpeechModelInstall.installedOnly(picked, steps: AppleSpeechAssets.steps) else {
+                throw Failure.notInstalled
+            }
+            language = installed
+        } else {
+            do {
+                // A keyboard reservation failure should not set the language aside for Hex.
+                language = try await AppleSpeechAssets.install(
+                    picked, settings: settings, setsAside: false, log: { log.write($0) }
+                )
+            } catch {
+                throw SpeechModelNeedsHex.keyboardError(for: error, language: picked.identifier, settings: settings)
+            }
         }
         if language != picked || Date().timeIntervalSince(started) > 0.5 {
             log.write("speech assets ready (\(language.module.rawValue) \(language.identifier)) after \(String(format: "%.1f", Date().timeIntervalSince(started))) s \(KeyboardProbeLog.memory())")
